@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151413">
+<title>My Lamps</title>
+<style>
+  :root {
+    --bg:#151413; --card:#1f1e1c; --card2:#292725; --fg:#f2efe9; --mut:#9b968d; --line:#34322e;
+    --glow:#ffcf8a; --r:18px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 -apple-system, system-ui, sans-serif; }
+  main { max-width:440px; margin:0 auto; padding:20px 16px 40px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  header h1 { font-size:22px; margin:0; font-weight:650; letter-spacing:-.01em; }
+  button { font:inherit; color:inherit; }
+
+  .add { border:0; border-radius:12px; padding:9px 14px; font-weight:650; background:var(--fg); color:var(--bg); cursor:pointer; }
+  .add.big { width:100%; padding:15px; font-size:16px; border-radius:14px; margin-top:6px; }
+
+  /* Lamp list */
+  .lamps { display:flex; flex-direction:column; gap:8px; }
+  .lamp { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:14px; padding:10px 12px;
+    border:2px solid transparent; cursor:pointer; }
+  .lamp.sel { border-color:var(--fg); }
+  .lamp .dot { width:30px; height:30px; border-radius:50%; flex:none; background:#33312d; transition:background .3s; }
+  .lamp .meta { flex:1; min-width:0; }
+  .lamp .name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lamp .sub { font-size:12px; color:var(--mut); }
+  .lamp .icon { border:0; background:none; color:var(--mut); cursor:pointer; padding:6px; font-size:15px; }
+  .switch { width:46px; height:28px; border-radius:14px; border:0; background:#3a3834; position:relative; cursor:pointer; flex:none; transition:background .2s; }
+  .switch::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; transition:left .2s; }
+  .switch.on { background:#5fd07a; } .switch.on::after { left:21px; }
+  .switch:disabled { opacity:.35; }
+  .lamp.all .dot { background:conic-gradient(#ff0000,#ff7800,#00ff00,#00ffff,#0000ff,#ff00ff,#ff0000); }
+  .lamp.offline .name { color:var(--mut); }
+
+  /* Hero */
+  .hero { display:flex; flex-direction:column; align-items:center; padding:18px 0 10px; }
+  .bulb { width:120px; height:120px; border-radius:50%; border:none; cursor:pointer;
+    background:radial-gradient(circle at 50% 42%, var(--glow) 0%, color-mix(in srgb, var(--glow) 55%, transparent) 45%, transparent 72%);
+    transition:background .35s, opacity .35s, transform .15s; }
+  .bulb:active { transform:scale(.96); }
+  .off .bulb { background:radial-gradient(circle at 50% 42%, #3a3834 0%, #2a2926 50%, transparent 72%); }
+  .hero .label { margin-top:6px; font-size:13px; color:var(--mut); }
+
+  .card { background:var(--card); border-radius:var(--r); padding:16px; margin-top:12px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); margin:0 0 12px; font-weight:600; }
+
+  .tabs { display:grid; grid-template-columns:1fr 1fr; background:var(--card2); border-radius:12px; padding:3px; margin-bottom:14px; }
+  .tabs button { border:0; background:transparent; color:var(--mut); padding:9px; border-radius:10px; font-weight:600; cursor:pointer; }
+  .tabs button.sel { background:var(--card); color:var(--fg); }
+
+  .swatches { display:grid; grid-template-columns:repeat(6, 1fr); gap:10px; }
+  .swatches button { aspect-ratio:1; border-radius:50%; border:2px solid transparent; cursor:pointer; padding:0; }
+  .swatches button.sel { border-color:var(--fg); }
+  .picker { display:flex; align-items:center; gap:12px; margin-top:14px; }
+  .picker input[type=color] { width:46px; height:46px; border:none; border-radius:50%; padding:0; background:none; cursor:pointer; }
+  .picker input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
+  .picker input[type=color]::-webkit-color-swatch { border:none; border-radius:50%; }
+  .picker span { color:var(--mut); font-size:14px; }
+
+  .slider { display:flex; align-items:center; gap:12px; }
+  .slider + .slider { margin-top:14px; }
+  .slider label { width:84px; color:var(--mut); font-size:14px; }
+  .slider output { width:52px; text-align:right; font-variant-numeric:tabular-nums; font-size:14px; }
+  input[type=range] { flex:1; min-width:0; -webkit-appearance:none; appearance:none; height:30px; background:transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height:8px; border-radius:4px; background:var(--track, var(--card2)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; margin-top:-8px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  #ct { --track:linear-gradient(90deg,#ffb35c,#fff4e0,#cfe0ff); }
+  #bri { --track:linear-gradient(90deg,#3a3834,#f2efe9); }
+  #sat { --track:linear-gradient(90deg,#ffffff,var(--pure,#ff0000)); }
+
+  .scenes { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .scenes button { display:flex; align-items:center; gap:10px; text-align:left; border:0; background:var(--card2);
+    border-radius:12px; padding:12px; cursor:pointer; }
+  .scenes button i { width:18px; height:18px; border-radius:50%; flex:none; }
+  .scenes button:active { transform:scale(.98); }
+
+  .disabled { pointer-events:none; opacity:.85; }
+  .empty { color:var(--mut); text-align:center; padding:28px 12px 8px; }
+  .notice { background:#3a2a12; color:#ffd9a0; border-radius:12px; padding:12px; font-size:14px; margin-bottom:12px; }
+
+  details { margin-top:22px; color:var(--mut); font-size:13px; }
+  summary { cursor:pointer; }
+  #log { margin-top:8px; background:#0c0c0b; color:#bdb8ae; font:11px/1.5 ui-monospace, Menlo, monospace; max-height:220px; overflow:auto;
+    padding:10px; border-radius:10px; white-space:pre-wrap; word-break:break-all; }
+  .foot { margin-top:10px; font-size:12px; color:var(--mut); text-align:center; }
+  .foot a { color:var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>My Lamps</h1>
+    <button class="add" id="btnAdd" hidden>+ Add lamp</button>
+  </header>
+
+  <div class="notice" id="noBle" hidden>
+    This browser can't use Bluetooth. Use <b>Chrome</b> on Android or a computer. On iPhone, use the <b>Bluefy</b> browser app.
+  </div>
+
+  <div class="lamps" id="lamps"></div>
+  <div class="empty" id="empty">No lamps connected yet.<br>
+    <button class="add big" id="btnFirst">Connect a lamp</button>
+  </div>
+
+  <div id="controls" hidden>
+    <div class="hero off" id="hero">
+      <button class="bulb" id="bulb" aria-label="Turn on or off"></button>
+      <div class="label" id="heroLabel"></div>
+    </div>
+
+    <section class="card">
+      <div class="tabs">
+        <button id="tabColor" class="sel">Color</button>
+        <button id="tabWhite">White</button>
+      </div>
+
+      <div id="paneColor">
+        <div class="swatches" id="swatches"></div>
+        <div class="picker">
+          <input type="color" id="picker" value="#ff0000" aria-label="Pick any color">
+          <span>Pick any color</span>
+        </div>
+        <div class="slider" style="margin-top:16px">
+          <label for="sat">Strength</label>
+          <input type="range" id="sat" min="0" max="100" value="100">
+          <output id="satVal">100%</output>
+        </div>
+      </div>
+
+      <div id="paneWhite" hidden>
+        <div class="slider">
+          <label for="ct">Warmth</label>
+          <input type="range" id="ct" min="2700" max="6500" step="100" value="2700">
+          <output id="ctVal">2700K</output>
+        </div>
+      </div>
+
+      <div class="slider" style="margin-top:16px">
+        <label for="bri">Brightness</label>
+        <input type="range" id="bri" min="1" max="100" value="80">
+        <output id="briVal">80%</output>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Scenes</h2>
+      <div class="scenes" id="scenes"></div>
+    </section>
+  </div>
+
+  <details>
+    <summary>Connection log</summary>
+    <div id="log"></div>
+  </details>
+  <div class="foot">Chrome (Android / computer) · Bluefy (iPhone) · <a href="tester.html">debug tester</a></div>
+</main>
+
+<script>
+// ---------- Shelly Gen3 BLE RPC ----------
+const SVC    = '5f6d4f53-5f52-5043-5f53-56435f49445f';
+const TX_CTL = '5f6d4f53-5f52-5043-5f74-785f63746c5f';
+const DATA   = '5f6d4f53-5f52-5043-5f64-6174615f5f5f';
+const RX_CTL = '5f6d4f53-5f52-5043-5f72-785f63746c5f';
+
+const $ = s => document.querySelector(s);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let reqId = 1;
+
+function log(m) {
+  const el = $('#log'); el.textContent += `[${new Date().toLocaleTimeString([], { hour12:false })}] ${m}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+const write = (c, b) => c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b);
+const withStrength = (rgb, sat) => rgb.map(v => Math.round(v + (255 - v) * (1 - sat / 100)));
+
+// One connected bulb.
+class Lamp {
+  constructor(device) {
+    this.device = device; this.id = device.id;
+    this.name = null; this.ch = {}; this.online = false; this.status = 'Connecting…';
+    this.queue = Promise.resolve(); this.pending = null; this.sending = false;
+    this.S = { on: false, mode: 'rgb', rgb: [255, 0, 0], sat: 100, ct: 2700, brightness: 80 };
+    device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
+  }
+  get label() { return this.name || 'Lamp ' + (this.device.name || this.id).slice(-4); }
+
+  async open() {
+    this.status = 'Connecting…'; render();
+    const svc = await (await this.device.gatt.connect()).getPrimaryService(SVC);
+    [this.ch.tx, this.ch.data, this.ch.rx] = await Promise.all([TX_CTL, DATA, RX_CTL].map(u => svc.getCharacteristic(u)));
+    this.online = true; this.status = '';
+    log(`Connected ${this.device.name}`);
+    this.name = (await this.rpc('Sys.GetConfig'))?.result?.device?.name || null;
+    await this.sync();
+  }
+
+  rpc(method, params) {
+    const run = async () => {
+      const frame = { id: reqId++, src: 'lamp_app', method, ...(params && { params }) };
+      const bytes = new TextEncoder().encode(JSON.stringify(frame));
+      const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, bytes.length, false);
+      log(`→ ${this.label}: ${method}` + (params ? ' ' + JSON.stringify(params) : ''));
+      await write(this.ch.tx, len);
+      for (let i = 0; i < bytes.length; i += 500) await write(this.ch.data, bytes.slice(i, i + 500));
+      let expected = 0;
+      for (let t = 0; t < 20 && !expected; t++) {
+        const v = await this.ch.rx.readValue();
+        expected = v.byteLength >= 4 ? v.getUint32(0, false) : 0;
+        if (!expected) await sleep(80);
+      }
+      if (!expected) return null;
+      const parts = []; let got = 0;
+      while (got < expected) {
+        const v = await this.ch.data.readValue(); if (!v.byteLength) break;
+        parts.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); got += v.byteLength;
+      }
+      const all = new Uint8Array(got); let o = 0; parts.forEach(p => { all.set(p, o); o += p.length; });
+      const res = JSON.parse(new TextDecoder().decode(all));
+      if (res.error) { log(`  ✗ ${res.error.code}: ${res.error.message}`); this.status = 'Error: ' + res.error.message; render(); }
+      return res;
+    };
+    const p = this.queue.then(run);
+    this.queue = p.catch(e => log('  ✗ ' + e.message));
+    return p.catch(() => null);
+  }
+
+  // Latest wish wins: rapid slider moves don't pile up.
+  set(changes) {
+    Object.assign(this.S, changes);
+    if (!this.online) return;
+    this.pending = { ...this.S };
+    if (!this.sending) this.flush();
+  }
+  async flush() {
+    this.sending = true;
+    while (this.pending) {
+      const s = this.pending; this.pending = null;
+      const params = { id: 0, on: s.on };
+      if (s.on) {
+        params.mode = s.mode; params.brightness = s.brightness;
+        if (s.mode === 'rgb') params.rgb = withStrength(s.rgb, s.sat); else params.ct = s.ct;
+      }
+      await this.rpc('RGBCCT.Set', params);
+    }
+    this.sending = false;
+  }
+  async sync() {
+    const r = (await this.rpc('RGBCCT.GetStatus', { id: 0 }))?.result;
+    if (r) Object.assign(this.S, { on: r.output, mode: r.mode, rgb: r.rgb || this.S.rgb, sat: 100, ct: r.ct, brightness: r.brightness });
+    render();
+  }
+  async rename(name) {
+    const res = await this.rpc('Sys.SetConfig', { config: { device: { name: name || null } } });
+    if (res && !res.error) { this.name = name || null; log(`Renamed to "${name}"`); }
+    render();
+  }
+  async onDisconnect() {
+    this.online = false; this.ch = {}; this.status = 'Reconnecting…'; render();
+    log(`${this.label} disconnected — retrying`);
+    for (let i = 0; i < 3; i++) {
+      try { await this.open(); render(); return; } catch { await sleep(1500); }
+    }
+    this.status = 'Out of reach — tap ↻'; render();
+  }
+}
+
+const lamps = [];
+let selected = 'all'; // 'all' or a lamp id
+
+const targets = () => selected === 'all' ? lamps.filter(l => l.online) : lamps.filter(l => l.id === selected && l.online);
+const viewLamp = () => selected === 'all' ? (lamps.find(l => l.online) || lamps[0]) : lamps.find(l => l.id === selected);
+
+function apply(changes) {
+  const ts = targets();
+  if (!ts.length) return;
+  ts.forEach(l => l.set(changes));
+  render();
+}
+
+// ---------- Connect / reconnect ----------
+async function addLamp() {
+  try {
+    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
+    let lamp = lamps.find(l => l.id === device.id);
+    if (!lamp) { lamp = new Lamp(device); lamps.push(lamp); }
+    if (lamps.length > 1 && selected !== 'all' && !lamps.find(l => l.id === selected)) selected = 'all';
+    render();
+    await lamp.open();
+  } catch (e) {
+    if (e.name !== 'NotFoundError' || !/cancel/i.test(e.message)) log('Connect failed: ' + e.message);
+    lamps.filter(l => !l.online && l.status === 'Connecting…').forEach(l => l.status = 'Could not connect — tap ↻');
+  }
+  render();
+}
+
+// Chrome can sometimes give back previously-allowed devices without the chooser.
+async function restoreRemembered() {
+  if (!navigator.bluetooth?.getDevices) return;
+  try {
+    const devices = await navigator.bluetooth.getDevices();
+    for (const d of devices) {
+      if (lamps.find(l => l.id === d.id)) continue;
+      const lamp = new Lamp(d); lamps.push(lamp); lamp.status = 'Looking for lamp…';
+    }
+    render();
+    await Promise.all(lamps.map(async l => {
+      try { await Promise.race([l.open(), sleep(8000).then(() => { throw new Error('timeout'); })]); }
+      catch { l.status = 'Out of reach — tap ↻'; }
+      render();
+    }));
+  } catch (e) { log('Could not restore lamps: ' + e.message); }
+}
+
+// ---------- UI ----------
+const SWATCHES = ['#ff0000', '#ff5000', '#ff7800', '#80ff00', '#00ff00', '#00ff80', '#00ffff', '#0000ff', '#6000ff', '#ff00ff', '#ff0060', '#ffffff'];
+const SCENES = [
+  { name: 'Cozy evening', mode: 'cct', ct: 2700, brightness: 35 },
+  { name: 'Reading',      mode: 'cct', ct: 4000, brightness: 90 },
+  { name: 'Daylight',     mode: 'cct', ct: 6000, brightness: 100 },
+  { name: 'Sunset',       mode: 'rgb', rgb: [255, 40, 0],   sat: 100, brightness: 60 },
+  { name: 'Ocean',        mode: 'rgb', rgb: [0, 120, 255],  sat: 100, brightness: 55 },
+  { name: 'Night light',  mode: 'rgb', rgb: [255, 20, 0],   sat: 100, brightness: 5 },
+];
+const hex = rgb => '#' + rgb.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+const unhex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const ctToRgb = k => { const t = (k - 2700) / 3800; return [255, Math.round(190 + 60 * t), Math.round(120 + 135 * t)]; };
+const glowOf = S => S.mode === 'rgb' ? withStrength(S.rgb, S.sat) : ctToRgb(S.ct);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+function render() {
+  const online = lamps.filter(l => l.online);
+  $('#empty').hidden = lamps.length > 0;
+  $('#btnAdd').hidden = lamps.length === 0;
+  $('#controls').hidden = lamps.length === 0;
+  $('#controls').classList.toggle('disabled', !targets().length);
+
+  // Lamp list (with an "All lamps" row once there are 2+)
+  let html = '';
+  if (lamps.length > 1) {
+    const anyOn = online.some(l => l.S.on);
+    html += `<div class="lamp all ${selected === 'all' ? 'sel' : ''}" data-sel="all">
+      <span class="dot"></span>
+      <div class="meta"><div class="name">All lamps</div><div class="sub">${online.length} of ${lamps.length} connected</div></div>
+      <button class="switch ${anyOn ? 'on' : ''}" data-power="all" ${online.length ? '' : 'disabled'} aria-label="All on/off"></button>
+    </div>`;
+  }
+  for (const l of lamps) {
+    const on = l.online && l.S.on;
+    html += `<div class="lamp ${selected === l.id ? 'sel' : ''} ${l.online ? '' : 'offline'}" data-sel="${l.id}">
+      <span class="dot" style="${on ? `background:${hex(glowOf(l.S))};opacity:${0.45 + 0.55 * l.S.brightness / 100}` : ''}"></span>
+      <div class="meta"><div class="name">${esc(l.label)}</div>
+        <div class="sub">${esc(l.status || (on ? `On · ${l.S.brightness}%` : 'Off'))}</div></div>
+      ${l.online ? `<button class="icon" data-rename="${l.id}" aria-label="Rename">✎</button>`
+                 : `<button class="icon" data-retry="${l.id}" aria-label="Reconnect">↻</button>`}
+      <button class="switch ${on ? 'on' : ''}" data-power="${l.id}" ${l.online ? '' : 'disabled'} aria-label="On/off"></button>
+    </div>`;
+  }
+  $('#lamps').innerHTML = html;
+
+  // Controls reflect the selected lamp (or the first one when "All")
+  const v = viewLamp(); if (!v) return;
+  const S = v.S, anyOn = selected === 'all' ? online.some(l => l.S.on) : S.on;
+  document.documentElement.style.setProperty('--glow', hex(glowOf(S)));
+  $('#hero').classList.toggle('off', !anyOn);
+  $('#bulb').style.opacity = anyOn ? 0.45 + 0.55 * (S.brightness / 100) : 1;
+  const who = selected === 'all' && lamps.length > 1 ? 'All lamps' : v.label;
+  $('#heroLabel').textContent = `${who} · ${anyOn ? 'on · ' + S.brightness + '%' : 'off — tap to turn on'}`;
+  $('#tabColor').classList.toggle('sel', S.mode === 'rgb');
+  $('#tabWhite').classList.toggle('sel', S.mode === 'cct');
+  $('#paneColor').hidden = S.mode !== 'rgb';
+  $('#paneWhite').hidden = S.mode !== 'cct';
+  $('#bri').value = S.brightness; $('#briVal').textContent = S.brightness + '%';
+  $('#ct').value = S.ct; $('#ctVal').textContent = S.ct + 'K';
+  $('#sat').value = S.sat; $('#satVal').textContent = S.sat + '%';
+  $('#sat').style.setProperty('--pure', hex(S.rgb));
+  $('#picker').value = hex(S.rgb);
+  const cur = hex(S.rgb);
+  document.querySelectorAll('#swatches button').forEach(b => b.classList.toggle('sel', S.mode === 'rgb' && b.dataset.c === cur));
+}
+
+// Lamp list interactions
+$('#lamps').onclick = async e => {
+  const power = e.target.closest('[data-power]');
+  if (power) {
+    const id = power.dataset.power;
+    if (id === 'all') { const anyOn = lamps.some(l => l.online && l.S.on); lamps.filter(l => l.online).forEach(l => l.set({ on: !anyOn })); }
+    else { const l = lamps.find(x => x.id === id); l.set({ on: !l.S.on }); }
+    return render();
+  }
+  const ren = e.target.closest('[data-rename]');
+  if (ren) {
+    const l = lamps.find(x => x.id === ren.dataset.rename);
+    const name = prompt('Name this lamp (saved on the lamp — everyone who connects sees it):', l.name || '');
+    if (name !== null) await l.rename(name.trim().slice(0, 40));
+    return;
+  }
+  const retry = e.target.closest('[data-retry]');
+  if (retry) {
+    const l = lamps.find(x => x.id === retry.dataset.retry);
+    try { await l.open(); } catch (err) { l.status = 'Out of reach — tap ↻'; log(err.message); }
+    return render();
+  }
+  const row = e.target.closest('[data-sel]');
+  if (row) { selected = row.dataset.sel === 'all' ? 'all' : row.dataset.sel; render(); }
+};
+
+$('#swatches').innerHTML = SWATCHES.map(c => `<button data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('');
+$('#swatches').onclick = e => {
+  const c = e.target.dataset?.c; if (!c) return;
+  if (c === '#ffffff') return apply({ on: true, mode: 'cct', ct: 4000 }); // RGB "white" looks bluish — use real white LEDs
+  apply({ on: true, mode: 'rgb', rgb: unhex(c) });
+};
+$('#sat').oninput = e => apply({ on: true, mode: 'rgb', sat: +e.target.value });
+$('#picker').oninput = e => apply({ on: true, mode: 'rgb', rgb: unhex(e.target.value) });
+
+$('#scenes').innerHTML = SCENES.map((s, i) =>
+  `<button data-i="${i}"><i style="background:${hex(s.mode === 'rgb' ? s.rgb : ctToRgb(s.ct))}"></i>${s.name}</button>`).join('');
+$('#scenes').onclick = e => { const b = e.target.closest('button'); if (b) apply({ on: true, ...SCENES[b.dataset.i] }); };
+
+$('#bulb').onclick = () => {
+  const anyOn = targets().some(l => l.S.on);
+  apply({ on: !anyOn });
+};
+$('#tabColor').onclick = () => apply({ on: true, mode: 'rgb' });
+$('#tabWhite').onclick = () => apply({ on: true, mode: 'cct' });
+$('#bri').oninput = e => apply({ on: true, brightness: +e.target.value });
+$('#ct').oninput = e => apply({ on: true, mode: 'cct', ct: +e.target.value });
+
+$('#btnAdd').onclick = addLamp;
+$('#btnFirst').onclick = addLamp;
+
+if (!navigator.bluetooth) { $('#noBle').hidden = false; $('#btnFirst').disabled = true; }
+render();
+restoreRemembered();
+</script>
+</body>
+</html>

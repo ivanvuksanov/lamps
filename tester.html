@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shelly Bulb Tester</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --mut:#6b6b66; --line:#e2e2dd; --acc:#2a5bd7; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141413; --card:#1e1e1c; --fg:#ececea; --mut:#9a9a94; --line:#33332f; --acc:#7da2ff; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-top:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button { font:inherit; padding:8px 14px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .sw { width:12px; height:12px; border-radius:50%; display:inline-block; margin-right:6px; vertical-align:-1px; }
+  input[type=text], select { font:inherit; padding:7px 10px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  input[type=range] { flex:1; min-width:140px; }
+  #status { color:var(--mut); }
+  #status.ok { color:#1f9d55; } #status.err { color:#d64545; }
+  #log { background:#0f0f0e; color:#d6d6d0; font:12px/1.5 ui-monospace, Menlo, monospace; height:340px; overflow:auto; padding:10px; border-radius:8px; white-space:pre-wrap; word-break:break-all; }
+  #log .e { color:#ff7b7b; } #log .o { color:#7ee08a; } #log .s { color:#8ab4ff; } #log .r { color:#f5c77e; }
+  .hint { color:var(--mut); font-size:12px; margin:4px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Shelly Bulb Tester</h1>
+  <div id="status">Not connected</div>
+
+  <section class="card">
+    <h2>Bluetooth (Gen3 BLE RPC)</h2>
+    <div class="row">
+      <button id="btnConnect" class="primary">Scan &amp; Connect via Bluetooth</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+      <button id="btnInfo" disabled>Get Device Info</button>
+      <button id="btnMethods" disabled>List Methods</button>
+    </div>
+    <div class="row">
+      <label>RPC method
+        <select id="method">
+          <option>RGBW.Set</option>
+          <option>RGB.Set</option>
+          <option>Light.Set</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <button id="btnIdentify" disabled>Identify (blink)</button>
+      <button id="btnToggle" disabled>Toggle</button>
+      <button data-act="on" disabled>ON</button>
+      <button data-act="off" disabled>OFF</button>
+      <button data-rgb="255,0,0" disabled><span class="sw" style="background:#e33"></span>Red</button>
+      <button data-rgb="0,255,0" disabled><span class="sw" style="background:#2c2"></span>Green</button>
+      <button data-rgb="0,0,255" disabled><span class="sw" style="background:#36f"></span>Blue</button>
+      <button id="btnWarm" disabled><span class="sw" style="background:#ffcf8a"></span>Warm white</button>
+    </div>
+    <div class="row">
+      <label for="bri">Brightness</label>
+      <input type="range" id="bri" min="1" max="100" value="80" disabled>
+      <span id="briVal">80</span>%
+    </div>
+    <p class="hint">If RGBW.Set returns "method not found", hit <b>List Methods</b> and switch the dropdown to whatever the bulb supports.</p>
+  </section>
+
+  <section class="card">
+    <h2>Wi-Fi fallback (HTTP)</h2>
+    <div class="row">
+      <input type="text" id="ip" placeholder="192.168.1.50" size="16">
+      <button id="wOn">ON (Gen2+ RPC)</button>
+      <button id="wOff">OFF (Gen2+ RPC)</button>
+      <button id="w1On">ON (Gen1)</button>
+      <button id="w1Off">OFF (Gen1)</button>
+      <button id="wInfo">/shelly</button>
+    </div>
+    <p class="hint">Uses the RPC method from the dropdown above. If the browser blocks reading the response (CORS), the request is re-sent "blind" — watch whether the bulb reacts.</p>
+  </section>
+
+  <section class="card">
+    <h2>Debug log <button id="btnClear" style="float:right;padding:2px 10px;font-size:12px">Clear</button></h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+const SVC    = '5f6d4f53-5f52-5043-5f53-56435f49445f';
+const TX_CTL = '5f6d4f53-5f52-5043-5f74-785f63746c5f';
+const DATA   = '5f6d4f53-5f52-5043-5f64-6174615f5f5f';
+const RX_CTL = '5f6d4f53-5f52-5043-5f72-785f63746c5f';
+
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+let device, chars = {}, reqId = 1, busy = Promise.resolve();
+let state = { rgb: [255, 255, 255], brightness: 80 };
+
+function log(msg, cls = '') {
+  const t = new Date().toLocaleTimeString([], { hour12: false });
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = `[${t}] ${msg}`;
+  logEl.appendChild(line);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function status(msg, cls = '') { const s = $('#status'); s.textContent = msg; s.className = cls; }
+function errText(e) { return `${e.name || 'Error'}: ${e.message || e}`; }
+function setBleEnabled(on) {
+  document.querySelectorAll('[data-act],[data-rgb],#bri,#btnInfo,#btnMethods,#btnDisconnect,#btnWarm,#btnIdentify,#btnToggle')
+    .forEach(el => el.disabled = !on);
+}
+
+// ---------- BLE ----------
+async function connect() {
+  if (!navigator.bluetooth) {
+    log('navigator.bluetooth is undefined. Use Chrome/Edge on http://localhost, and check chrome://flags if needed.', 'e');
+    return;
+  }
+  try {
+    log('Opening device chooser…', 's');
+    device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
+    log(`Selected: name="${device.name || '(no name)'}" id=${device.id}`, 'o');
+    device.addEventListener('gattserverdisconnected', () => {
+      log('GATT disconnected', 'e'); status('Disconnected', 'err'); setBleEnabled(false);
+    });
+
+    log('Connecting to GATT server…', 's');
+    const server = await device.gatt.connect();
+    log('GATT connected', 'o');
+
+    log('Discovering primary services…', 's');
+    let services = [];
+    try { services = await server.getPrimaryServices(); } catch (e) { log('getPrimaryServices failed: ' + errText(e), 'e'); }
+    if (!services.length) log('No accessible services found. (Only services listed in optionalServices are visible.)', 'e');
+    for (const s of services) {
+      log(`Service ${s.uuid}${s.uuid === SVC ? '  <-- Shelly RPC' : ''}`);
+      try {
+        for (const c of await s.getCharacteristics()) {
+          const p = Object.entries({ read: c.properties.read, write: c.properties.write, writeNoResp: c.properties.writeWithoutResponse, notify: c.properties.notify, indicate: c.properties.indicate })
+            .filter(([, v]) => v).map(([k]) => k).join(',');
+          log(`   char ${c.uuid} [${p}]`);
+        }
+      } catch (e) { log('   getCharacteristics failed: ' + errText(e), 'e'); }
+    }
+
+    const svc = await server.getPrimaryService(SVC);
+    chars.tx = await svc.getCharacteristic(TX_CTL);
+    chars.data = await svc.getCharacteristic(DATA);
+    chars.rx = await svc.getCharacteristic(RX_CTL);
+    log('Shelly RPC characteristics ready (TX ctl, Data, RX ctl)', 'o');
+    status(`Connected: ${device.name || device.id}`, 'ok');
+    setBleEnabled(true);
+    await autodetect();
+  } catch (e) {
+    log('Connect failed: ' + errText(e), 'e');
+    if (e.name === 'NotFoundError' && /Shelly|service/i.test(e.message)) log('Device has no Shelly RPC service — Bluetooth RPC may be disabled in the Shelly app, or this is not a Gen2+/Gen3 device.', 'e');
+    status('Connect failed', 'err');
+  }
+}
+
+// Ask the bulb what it supports and fill the method dropdown with its light-ish *.Set methods.
+async function autodetect() {
+  log('Auto-detecting supported methods…', 's');
+  const res = await bleRpc('Shelly.ListMethods');
+  const all = res?.result?.methods || [];
+  if (!all.length) { log('Could not read method list', 'e'); return; }
+  const skip = /^(Sys|WiFi|Wifi|BLE|Cloud|MQTT|WS|Schedule|Webhook|Script|KVS|Shelly|Eth|Matter|Input|BTHome|Zigbee|Ui|UI|Plugs_UI|Text|Number|Enum|Boolean|Group|Button|Virtual)\./;
+  const sets = all.filter(m => /\.Set$/.test(m) && !skip.test(m));
+  log(`Light candidates: ${sets.join(', ') || '(none)'}`, 'o');
+  log(`All methods: ${all.join(', ')}`);
+  if (sets.length) {
+    const sel = $('#method');
+    sel.innerHTML = sets.map(m => `<option>${m}</option>`).join('');
+    log(`Dropdown now uses ${sel.value}. Try ON / colors again.`, 'o');
+  }
+  await bleRpc('Shelly.GetStatus'); // shows component keys + current state (e.g. which fields rgb/brightness live under)
+}
+
+async function bleWrite(ch, bytes) {
+  if (ch.writeValueWithResponse) return ch.writeValueWithResponse(bytes);
+  return ch.writeValue(bytes);
+}
+
+async function bleRpc(method, params) {
+  const run = async () => {
+    const frame = { id: reqId++, src: 'test_app', method };
+    if (params) frame.params = params;
+    const json = JSON.stringify(frame);
+    const bytes = new TextEncoder().encode(json);
+    const len = new Uint8Array(4);
+    new DataView(len.buffer).setUint32(0, bytes.length, false);
+
+    log(`→ ${json}`, 's');
+    log(`  TX ctl ← length ${bytes.length} (${[...len].map(b => b.toString(16).padStart(2, '0')).join(' ')})`);
+    await bleWrite(chars.tx, len);
+    // Web Bluetooth does long writes up to 512 bytes; chunk anyway for safety.
+    for (let i = 0; i < bytes.length; i += 500) await bleWrite(chars.data, bytes.slice(i, i + 500));
+    log(`  Data ← ${bytes.length} bytes written`);
+
+    // Response: read RX ctl for length, then read Data until we have it all.
+    let expected = 0;
+    for (let tries = 0; tries < 20 && !expected; tries++) {
+      const v = await chars.rx.readValue();
+      expected = v.byteLength >= 4 ? v.getUint32(0, false) : 0;
+      if (!expected) await new Promise(r => setTimeout(r, 100));
+    }
+    if (!expected) { log('  No response length on RX ctl (command may still have worked)', 'e'); return null; }
+    const chunks = []; let got = 0;
+    while (got < expected) {
+      const v = await chars.data.readValue();
+      if (!v.byteLength) break;
+      chunks.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); got += v.byteLength;
+    }
+    const all = new Uint8Array(got); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+    const text = new TextDecoder().decode(all);
+    log(`← (${got}/${expected} bytes) ${text}`, 'r');
+    try {
+      const res = JSON.parse(text);
+      if (res.error) log(`  RPC error ${res.error.code}: ${res.error.message}`, 'e');
+      return res;
+    } catch { return text; }
+  };
+  busy = busy.then(run).catch(e => { log('BLE RPC failed: ' + errText(e), 'e'); });
+  return busy;
+}
+
+// Send a light command, then read back the bulb's real state so we can see whether it took effect.
+async function setAndCheck(method, params) {
+  await bleRpc(method, params);
+  const st = await bleRpc('RGBCCT.GetStatus', { id: 0 });
+  const r = st?.result;
+  if (r) log(`  STATE → output=${r.output} mode=${r.mode} rgb=[${r.rgb}] ct=${r.ct} brightness=${r.brightness} source=${r.source}${r.transition ? ' (transitioning)' : ''}`, 'o');
+}
+
+function lightParams(extra) {
+  const m = $('#method').value;
+  const p = { id: 0, ...extra };
+  if (m === 'Light.Set') delete p.rgb, delete p.white;
+  if (m !== 'RGBW.Set') delete p.white;
+  // RGBCCT bulbs ignore rgb while in white ("cct") mode — switch to color mode when sending a color.
+  if (m === 'RGBCCT.Set' && p.rgb && !p.mode) p.mode = 'rgb';
+  return [m, p];
+}
+
+document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+  const on = b.dataset.act === 'on';
+  setAndCheck(...lightParams(on ? { on: true, brightness: state.brightness } : { on: false }));
+});
+document.querySelectorAll('[data-rgb]').forEach(b => b.onclick = () => {
+  state.rgb = b.dataset.rgb.split(',').map(Number);
+  setAndCheck(...lightParams({ on: true, rgb: state.rgb, white: 0, brightness: state.brightness }));
+});
+$('#btnIdentify').onclick = () => bleRpc('Shelly.Identify');
+$('#btnToggle').onclick = () => setAndCheck('RGBCCT.Toggle', { id: 0 });
+$('#bri').oninput = e => $('#briVal').textContent = e.target.value;
+$('#bri').onchange = e => {
+  state.brightness = +e.target.value;
+  setAndCheck(...lightParams({ on: true, brightness: state.brightness }));
+};
+$('#btnConnect').onclick = connect;
+$('#btnDisconnect').onclick = () => { if (device?.gatt.connected) device.gatt.disconnect(); };
+$('#btnWarm').onclick = () => setAndCheck('RGBCCT.Set', { id: 0, on: true, mode: 'cct', ct: 2700, brightness: state.brightness });
+$('#btnInfo').onclick = () => bleRpc('Shelly.GetDeviceInfo');
+$('#btnMethods').onclick = () => bleRpc('Shelly.ListMethods');
+$('#btnClear').onclick = () => logEl.innerHTML = '';
+
+// ---------- Wi-Fi ----------
+function ip() {
+  const v = $('#ip').value.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+  if (!v) { log('Enter the bulb IP first', 'e'); return null; }
+  return v;
+}
+async function http(path) {
+  const host = ip(); if (!host) return;
+  const url = `http://${host}${path}`;
+  log(`HTTP GET ${url}`, 's');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    log(`← ${r.status} ${await r.text()}`, r.ok ? 'r' : 'e');
+  } catch (e) {
+    if (e.name === 'AbortError') { log('Timed out after 5s — bulb unreachable at this IP (wrong IP, different network, or offline).', 'e'); return; }
+    log(`Read blocked/failed (${errText(e)}). Retrying blind (no-cors)…`, 'e');
+    try {
+      await fetch(url, { mode: 'no-cors' });
+      log('Blind request delivered (response unreadable). Did the bulb react?', 'o');
+    } catch (e2) { log('Blind request also failed: ' + errText(e2) + ' — bulb is not reachable over HTTP.', 'e'); }
+  } finally { clearTimeout(t); }
+}
+function wifiRpc(on) {
+  const m = $('#method').value;
+  const q = new URLSearchParams({ id: 0, on });
+  if (on) {
+    if (m !== 'Light.Set') q.set('rgb', JSON.stringify(state.rgb));
+    q.set('brightness', state.brightness);
+  }
+  http(`/rpc/${m}?${q}`);
+}
+$('#wOn').onclick = () => wifiRpc(true);
+$('#wOff').onclick = () => wifiRpc(false);
+$('#w1On').onclick = () => http('/color/0?turn=on');
+$('#w1Off').onclick = () => http('/color/0?turn=off');
+$('#wInfo').onclick = () => http('/shelly');
+
+log(navigator.bluetooth ? 'Web Bluetooth available. Click "Scan & Connect".' : 'Web Bluetooth NOT available in this browser.', navigator.bluetooth ? 'o' : 'e');
+</script>
+</body>
+</html>
