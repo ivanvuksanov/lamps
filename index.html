@@ -18,6 +18,8 @@
   button { font:inherit; color:inherit; }
 
   .add { border:0; border-radius:12px; padding:9px 14px; font-weight:650; background:var(--fg); color:var(--bg); cursor:pointer; }
+  .add.ghost { background:var(--card2); color:var(--fg); }
+  .hint { color:var(--mut); font-size:13px; margin:10px 2px 0; }
   .add.big { width:100%; padding:15px; font-size:16px; border-radius:14px; margin-top:6px; }
 
   /* Lamp list */
@@ -95,7 +97,10 @@
 <main>
   <header>
     <h1>My Lamps</h1>
-    <button class="add" id="btnAdd" hidden>+ Add lamp</button>
+    <div style="display:flex;gap:8px">
+      <button class="add ghost" id="btnDisc" hidden>Disconnect</button>
+      <button class="add" id="btnAdd" hidden>+ Add lamp</button>
+    </div>
   </header>
 
   <div class="notice" id="noBle" hidden>
@@ -106,6 +111,7 @@
   <div class="empty" id="empty">No lamps connected yet.<br>
     <button class="add big" id="btnFirst">Connect a lamp</button>
   </div>
+  <p class="hint" id="hint">Can't find a lamp? A lamp connects to only one device at a time — close this app on other phones/computers (or tap Disconnect there) and close the Shelly app. On Android, also turn on Location.</p>
 
   <div id="controls" hidden>
     <div class="hero off" id="hero">
@@ -338,7 +344,9 @@ class Lamp {
     render();
   }
   async onDisconnect() {
-    this.online = false; this.ch = {}; this.status = 'Reconnecting…'; render();
+    this.online = false; this.ch = {};
+    if (this.manual) { this.status = 'Disconnected — tap ↻'; render(); return; } // freed on purpose: don't reconnect
+    this.status = 'Reconnecting…'; render();
     log(`${this.label} disconnected — retrying`);
     for (let i = 0; i < 3; i++) {
       try { await this.open(); render(); return; } catch { await sleep(1500); }
@@ -366,6 +374,7 @@ async function addLamp() {
     const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
     let lamp = lamps.find(l => l.id === device.id);
     if (!lamp) { lamp = new Lamp(device); lamps.push(lamp); }
+    lamp.manual = false;
     if (lamps.length > 1 && selected !== 'all' && !lamps.find(l => l.id === selected)) selected = 'all';
     render();
     await lamp.open();
@@ -414,6 +423,7 @@ function render() {
   const online = lamps.filter(l => l.online);
   $('#empty').hidden = lamps.length > 0;
   $('#btnAdd').hidden = lamps.length === 0;
+  $('#btnDisc').hidden = online.length === 0;
   $('#controls').hidden = lamps.length === 0;
   $('#controls').classList.toggle('disabled', !targets().length);
 
@@ -483,6 +493,7 @@ $('#lamps').onclick = async e => {
   const retry = e.target.closest('[data-retry]');
   if (retry) {
     const l = lamps.find(x => x.id === retry.dataset.retry);
+    l.manual = false;
     try { await l.open(); } catch (err) { l.status = 'Out of reach — tap ↻'; log(err.message); }
     return render();
   }
@@ -531,6 +542,10 @@ $('#pwRemove').onclick = async () => {
   alert(results.join('\n'));
 };
 
+$('#btnDisc').onclick = () => {
+  lamps.filter(l => l.online).forEach(l => { l.manual = true; l.device.gatt.disconnect(); });
+  log('Disconnected all lamps — they are free for other devices');
+};
 $('#btnAdd').onclick = addLamp;
 $('#btnFirst').onclick = addLamp;
 
