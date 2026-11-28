@@ -151,6 +151,16 @@
       <h2>Scenes</h2>
       <div class="scenes" id="scenes"></div>
     </section>
+
+    <section class="card">
+      <h2>Password</h2>
+      <p id="pwStatus" style="margin:0 0 12px;color:var(--mut);font-size:14px"></p>
+      <div class="scenes">
+        <button id="pwSet">🔒 Set password</button>
+        <button id="pwRemove">Remove password</button>
+      </div>
+      <p style="margin:12px 0 0;color:var(--mut);font-size:12px">Applies to the selected lamp, or to every connected lamp when "All lamps" is selected. The password is remembered on this device.</p>
+    </section>
   </div>
 
   <details>
@@ -178,11 +188,26 @@ function log(m) {
 const write = (c, b) => c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b);
 const withStrength = (rgb, sat) => rgb.map(v => Math.round(v + (255 - v) * (1 - sat / 100)));
 
+// ---------- Password (one shared password, remembered on this device) ----------
+let PW = null;
+try { PW = localStorage.getItem('lampPassword'); } catch {}
+function savePassword(p) { PW = p; try { p ? localStorage.setItem('lampPassword', p) : localStorage.removeItem('lampPassword'); } catch {} }
+let pwAsk = null; // one prompt at a time, even when several lamps ask together
+function askPassword(msg) {
+  if (!pwAsk) pwAsk = new Promise(r => setTimeout(() => { const p = prompt(msg); if (p) savePassword(p); pwAsk = null; r(p); }, 0));
+  return pwAsk;
+}
+async function sha256(s) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 // One connected bulb.
 class Lamp {
   constructor(device) {
     this.device = device; this.id = device.id;
     this.name = null; this.ch = {}; this.online = false; this.status = 'Connecting…';
+    this.realm = null; this.authOn = false; this.nonce = null; this.nc = 0; this.legacy = false;
     this.queue = Promise.resolve(); this.pending = null; this.sending = false;
     this.S = { on: false, mode: 'rgb', rgb: [255, 0, 0], sat: 100, ct: 2700, brightness: 80 };
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
@@ -195,16 +220,53 @@ class Lamp {
     [this.ch.tx, this.ch.data, this.ch.rx] = await Promise.all([TX_CTL, DATA, RX_CTL].map(u => svc.getCharacteristic(u)));
     this.online = true; this.status = '';
     log(`Connected ${this.device.name}`);
-    this.name = (await this.rpc('Sys.GetConfig'))?.result?.device?.name || null;
+    // GetDeviceInfo is never password-protected: gives the realm (device id) and whether a password is set.
+    const info = (await this.rpc('Shelly.GetDeviceInfo'))?.result;
+    if (info) { this.realm = info.id; this.authOn = !!info.auth_en; log(`  ${info.id} · fw ${info.ver} · password ${info.auth_en ? 'ON' : 'off'}`); }
+    this.name =(await this.rpc('Sys.GetConfig'))?.result?.device?.name || null;
     await this.sync();
   }
 
   rpc(method, params) {
     const run = async () => {
-      const frame = { id: reqId++, src: 'lamp_app', method, ...(params && { params }) };
+      let res = await this.send(method, params, await this.authObj());
+      // 401 = password needed. Read the challenge, log in, retry. Try both firmware login formats.
+      for (let attempt = 0; res?.error?.code === 401 && attempt < 3; attempt++) {
+        let ch = {}; try { ch = JSON.parse(res.error.message); } catch {}
+        if (ch.nonce !== undefined) { this.nonce = ch.nonce; this.nc = 0; this.legacy = 'nc' in ch; this.realm = ch.realm || this.realm; }
+        if (attempt === 1) this.legacy = !this.legacy;             // second try: other format
+        if (attempt === 2 || !PW) {                                 // still refused (or no password yet): ask
+          const p = await askPassword(attempt === 2 ? `Wrong password for ${this.label}. Try again:` : `${this.label} is password-protected. Enter the lamp password:`);
+          if (!p) break;
+        }
+        res = await this.send(method, params, await this.authObj());
+      }
+      if (res?.error?.code === 401) { this.status = '🔒 Wrong or missing password'; render(); }
+      return res;
+    };
+    const p = this.queue.then(run);
+    this.queue = p.catch(e => log('  ✗ ' + e.message));
+    return p.catch(() => null);
+  }
+
+  async authObj() {
+    if (this.nonce == null || !PW || !this.realm) return null;
+    this.nc++;
+    const ha1 = await sha256(`admin:${this.realm}:${PW}`);
+    const ha2 = await sha256('dummy_method:dummy_uri');
+    const nc = this.legacy ? 1 : this.nc.toString(16).padStart(8, '0');
+    const cnonce = Math.floor(Math.random() * 1e9);
+    const response = await sha256(`${ha1}:${this.nonce}:${nc}:${cnonce}:auth:${ha2}`);
+    return { realm: this.realm, username: 'admin', nonce: this.nonce, cnonce, nc, response, algorithm: 'SHA-256' };
+  }
+
+  // Raw BLE request/response, no auth logic.
+  send(method, params, auth) {
+    return (async () => {
+      const frame = { id: reqId++, src: 'lamp_app', method, ...(params && { params }), ...(auth && { auth }) };
       const bytes = new TextEncoder().encode(JSON.stringify(frame));
       const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, bytes.length, false);
-      log(`→ ${this.label}: ${method}` + (params ? ' ' + JSON.stringify(params) : ''));
+      log(`→ ${this.label}: ${method}` + (params ? ' ' + JSON.stringify(params).replace(/"ha1":"\w+"/, '"ha1":"…"') : '') + (auth ? ' 🔑' : ''));
       await write(this.ch.tx, len);
       for (let i = 0; i < bytes.length; i += 500) await write(this.ch.data, bytes.slice(i, i + 500));
       let expected = 0;
@@ -221,12 +283,28 @@ class Lamp {
       }
       const all = new Uint8Array(got); let o = 0; parts.forEach(p => { all.set(p, o); o += p.length; });
       const res = JSON.parse(new TextDecoder().decode(all));
-      if (res.error) { log(`  ✗ ${res.error.code}: ${res.error.message}`); this.status = 'Error: ' + res.error.message; render(); }
+      if (res.error) {
+        log(`  ✗ ${res.error.code}: ${res.error.message}`);
+        if (res.error.code !== 401) { this.status = 'Error: ' + res.error.message; render(); }
+      }
       return res;
-    };
-    const p = this.queue.then(run);
-    this.queue = p.catch(e => log('  ✗ ' + e.message));
-    return p.catch(() => null);
+    })();
+  }
+
+  // Set (pw) or remove (null) the lamp password. Returns true if the lamp accepts it afterwards.
+  async setPassword(pw) {
+    if (!this.realm) { log('No device id yet — reconnect the lamp'); return false; }
+    const ha1 = pw ? await sha256(`admin:${this.realm}:${pw}`) : null;
+    const res = await this.rpc('Shelly.SetAuth', { user: 'admin', realm: this.realm, ha1 });
+    if (!res || res.error) { log(`  SetAuth failed on ${this.label}`); return false; }
+    this.authOn = !!pw; this.nonce = null;
+    if (pw) savePassword(pw);
+    const check = await this.rpc('RGBCCT.GetStatus', { id: 0 }); // proves the login works
+    const ok = !!check && !check.error;
+    log(ok ? `  ✓ ${this.label}: password ${pw ? 'set and verified' : 'removed'}` : `  ✗ ${this.label}: check after SetAuth failed`);
+    if (ok) this.status = '';
+    render();
+    return ok;
   }
 
   // Latest wish wins: rapid slider moves don't pile up.
@@ -354,7 +432,7 @@ function render() {
     html += `<div class="lamp ${selected === l.id ? 'sel' : ''} ${l.online ? '' : 'offline'}" data-sel="${l.id}">
       <span class="dot" style="${on ? `background:${hex(glowOf(l.S))};opacity:${0.45 + 0.55 * l.S.brightness / 100}` : ''}"></span>
       <div class="meta"><div class="name">${esc(l.label)}</div>
-        <div class="sub">${esc(l.status || (on ? `On · ${l.S.brightness}%` : 'Off'))}</div></div>
+        <div class="sub">${l.authOn ? '🔒 ' : ''}${esc(l.status || (on ? `On · ${l.S.brightness}%` : 'Off'))}</div></div>
       ${l.online ? `<button class="icon" data-rename="${l.id}" aria-label="Rename">✎</button>`
                  : `<button class="icon" data-retry="${l.id}" aria-label="Reconnect">↻</button>`}
       <button class="switch ${on ? 'on' : ''}" data-power="${l.id}" ${l.online ? '' : 'disabled'} aria-label="On/off"></button>
@@ -369,6 +447,9 @@ function render() {
   $('#hero').classList.toggle('off', !anyOn);
   $('#bulb').style.opacity = anyOn ? 0.45 + 0.55 * (S.brightness / 100) : 1;
   const who = selected === 'all' && lamps.length > 1 ? 'All lamps' : v.label;
+  const locked = online.filter(l => l.authOn).length;
+  $('#pwStatus').textContent = `${locked} of ${online.length} connected lamp${online.length === 1 ? '' : 's'} protected` +
+    ` · target: ${who}` + (PW ? ' · password saved on this device' : '');
   $('#heroLabel').textContent = `${who} · ${anyOn ? 'on · ' + S.brightness + '%' : 'off — tap to turn on'}`;
   $('#tabColor').classList.toggle('sel', S.mode === 'rgb');
   $('#tabWhite').classList.toggle('sel', S.mode === 'cct');
@@ -430,6 +511,25 @@ $('#tabColor').onclick = () => apply({ on: true, mode: 'rgb' });
 $('#tabWhite').onclick = () => apply({ on: true, mode: 'cct' });
 $('#bri').oninput = e => apply({ on: true, brightness: +e.target.value });
 $('#ct').oninput = e => apply({ on: true, mode: 'cct', ct: +e.target.value });
+
+$('#pwSet').onclick = async () => {
+  const ts = targets(); if (!ts.length) return;
+  const p1 = prompt(`New password for ${ts.length === 1 ? ts[0].label : ts.length + ' lamps'} (min 4 characters):`);
+  if (!p1) return;
+  if (p1.length < 4) return alert('Too short — use at least 4 characters.');
+  if (prompt('Type it again to confirm:') !== p1) return alert('Passwords did not match. Nothing changed.');
+  const results = [];
+  for (const l of ts) results.push(`${l.label}: ${await l.setPassword(p1) ? '✓ protected' : '✗ failed (see Connection log)'}`);
+  alert(results.join('\n'));
+};
+$('#pwRemove').onclick = async () => {
+  const ts = targets().filter(l => l.authOn); if (!ts.length) return alert('No protected lamp selected.');
+  if (!confirm(`Remove the password from ${ts.length === 1 ? ts[0].label : ts.length + ' lamps'}?`)) return;
+  const results = [];
+  for (const l of ts) results.push(`${l.label}: ${await l.setPassword(null) ? '✓ password removed' : '✗ failed'}`);
+  if (!lamps.some(l => l.authOn)) savePassword(null);
+  alert(results.join('\n'));
+};
 
 $('#btnAdd').onclick = addLamp;
 $('#btnFirst').onclick = addLamp;
